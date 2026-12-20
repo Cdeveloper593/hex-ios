@@ -1,0 +1,119 @@
+name: Build unsigned IPA
+
+# Runs on macOS, which GitHub bills at a 10x multiplier against a private repo's
+# included minutes. Public repos run standard hosted runners free. See README.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "App/**"
+      - "Widget/**"
+      - "Shared/**"
+      - "project.yml"
+      - ".github/workflows/build-ipa.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      APP: build/Build/Products/Release-iphoneos/Hex.app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build for device, unsigned
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Hex.xcodeproj \
+            -scheme Hex \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      # An unsigned binary carries no entitlements, and SideStore decides which
+      # App Groups to register from the binary's entitlements. Ad-hoc signing with
+      # the resolved entitlements gives it something to read. SideStore replaces
+      # this signature with your free Apple ID's on install.
+      - name: Embed entitlements with an ad-hoc signature
+        run: |
+          set -euo pipefail
+          APPEX="$APP/PlugIns/HexWidget.appex"
+          test -d "$APP"
+          test -d "$APPEX"
+
+          GROUP=$(xcodebuild -project Hex.xcodeproj -target Hex -configuration Release -showBuildSettings \
+            | awk -F' = ' '/^ *HEX_APP_GROUP = / && !found {print $2; found = 1}')
+          test -n "$GROUP"
+          echo "App Group: $GROUP"
+
+          mkdir -p signing
+          cp App/Hex.entitlements signing/Hex.entitlements
+          cp Widget/HexWidget.entitlements signing/HexWidget.entitlements
+          for f in signing/Hex.entitlements signing/HexWidget.entitlements; do
+            /usr/libexec/PlistBuddy -c "Set :com.apple.security.application-groups:0 $GROUP" "$f"
+            plutil -lint "$f"
+          done
+
+          # Inner bundle first; the app's signature seals PlugIns/.
+          codesign --force --sign - --timestamp=none --entitlements signing/HexWidget.entitlements "$APPEX"
+          codesign --force --sign - --timestamp=none --entitlements signing/Hex.entitlements "$APP"
+
+          codesign -d --entitlements - "$APPEX"
+          codesign -d --entitlements - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP" \
+            || echo "::warning::Ad-hoc signature did not verify strictly; SideStore re-signs on install anyway."
+
+      - name: Check processed Info.plists
+        run: |
+          set -euo pipefail
+          plutil -p "$APP/Info.plist" | grep -E 'CFBundleIdentifier|HexAppGroup|HexBaseBundleID|hexdictate'
+          plutil -p "$APP/PlugIns/HexWidget.appex/Info.plist" | grep -E 'CFBundleIdentifier|HexAppGroup|NSExtensionPointIdentifier'
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist/Payload
+          cp -R "$APP" dist/Payload/
+          (cd dist && zip -qry Hex.ipa Payload)
+          ls -l dist/Hex.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hex-ipa-${{ github.sha }}
+          path: dist/Hex.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log-${{ github.sha }}
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
