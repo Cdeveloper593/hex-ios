@@ -1,0 +1,18 @@
+# XcodeGen output: regenerate with `xcodegen generate`
+*.xcodeproj/
+*.xcworkspace/
+
+# Build products
+build/
+dist/
+signing/
+DerivedData/
+*.ipa
+build.log
+
+# Local Xcode and OS state
+xcuserdata/
+.DS_Store
+
+# Python
+__pycache__/

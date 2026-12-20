@@ -1,0 +1,3 @@
+# Written on Windows, built on macOS: keep LF in the repo and in checkouts.
+* text=auto eol=lf
+*.png binary

@@ -1,0 +1,82 @@
+# XcodeGen spec. Generate the project with:  xcodegen generate
+# The .xcodeproj is a build product of this file and is not committed.
+name: Hex
+
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    # Single source of truth for identifiers. Info.plists and entitlements read these.
+    # Free sideloading re-signs with your own team and appends your team ID to both
+    # the bundle ID and the App Group; the app resolves the real group at runtime.
+    HEX_BUNDLE_ID: app.hexdictate.Hex
+    HEX_APP_GROUP: group.app.hexdictate.Hex
+    # Optional: https link to the live Hex web app, shown on the record screen.
+    HEX_WEB_URL: ""
+
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    GENERATE_INFOPLIST_FILE: NO
+    # Signing is left empty on purpose. CI builds unsigned and ad-hoc signs only to
+    # embed entitlements; SideStore re-signs with your free Apple ID on install.
+    # To run from Xcode on a Mac, set DEVELOPMENT_TEAM locally (do not commit it).
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  Hex:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_NAME: Hex
+        PRODUCT_BUNDLE_IDENTIFIER: $(HEX_BUNDLE_ID)
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/Hex.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: HexWidget
+        embed: true
+
+  HexWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_NAME: HexWidget
+        PRODUCT_BUNDLE_IDENTIFIER: $(HEX_BUNDLE_ID).Widget
+        INFOPLIST_FILE: Widget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Widget/HexWidget.entitlements
+        SKIP_INSTALL: YES
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+
+schemes:
+  Hex:
+    build:
+      targets:
+        Hex: all
+        HexWidget: all
+    run:
+      config: Debug
+    archive:
+      config: Release
